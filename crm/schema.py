@@ -1,25 +1,37 @@
 import graphene
 from graphene_django import DjangoObjectType
+from graphene_django.filter import DjangoFilterConnectionField
 from .models import Customer, Product, Order
 from django.db import transaction
+from .filters import CustomerFilter, ProductFilter, OrderFilter
 
+
+# GraphQL Types
 class CustomerType(DjangoObjectType):
     class Meta:
         model = Customer
         fields = ("id", "name", "email", "phone")
+        interfaces = (graphene.relay.Node,)
+        filterset_class = CustomerFilter
+
 
 class ProductType(DjangoObjectType):
     class Meta:
         model = Product
         fields = ("id", "name", "price", "stock")
+        interfaces = (graphene.relay.Node,)
+        filterset_class = ProductFilter
+
 
 class OrderType(DjangoObjectType):
     class Meta:
         model = Order
         fields = ("id", "customer", "products", "order_date", "total_amount")
+        interfaces = (graphene.relay.Node,)
+        filterset_class = OrderFilter
 
-# crm/schema.py (continuing)
 
+# Mutations (unchanged)
 class CreateCustomer(graphene.Mutation):
     class Arguments:
         name = graphene.String(required=True)
@@ -34,7 +46,7 @@ class CreateCustomer(graphene.Mutation):
             raise Exception("Email already exists")
 
         customer = Customer(name=name, email=email, phone=phone)
-        customer.full_clean()  # runs validators
+        customer.full_clean()
         customer.save()
         return CreateCustomer(customer=customer, message="Customer created successfully.")
 
@@ -109,19 +121,34 @@ class CreateOrder(graphene.Mutation):
         order.calculate_total()
         return CreateOrder(order=order)
 
+
+# Queries with filtering and ordering
 class Query(graphene.ObjectType):
-    customers = graphene.List(CustomerType)
-    products = graphene.List(ProductType)
-    orders = graphene.List(OrderType)
+    customer = graphene.relay.Node.Field(CustomerType)
+    product = graphene.relay.Node.Field(ProductType)
+    order = graphene.relay.Node.Field(OrderType)
 
-    def resolve_customers(root, info):
-        return Customer.objects.all()
+    all_customers = DjangoFilterConnectionField(CustomerType, order_by=graphene.List(of_type=graphene.String))
+    all_products = DjangoFilterConnectionField(ProductType, order_by=graphene.List(of_type=graphene.String))
+    all_orders = DjangoFilterConnectionField(OrderType, order_by=graphene.List(of_type=graphene.String))
 
-    def resolve_products(root, info):
-        return Product.objects.all()
+    def resolve_all_customers(root, info, order_by=None, **kwargs):
+        qs = Customer.objects.all()
+        if order_by:
+            qs = qs.order_by(*order_by)
+        return qs
 
-    def resolve_orders(root, info):
-        return Order.objects.all()
+    def resolve_all_products(root, info, order_by=None, **kwargs):
+        qs = Product.objects.all()
+        if order_by:
+            qs = qs.order_by(*order_by)
+        return qs
+
+    def resolve_all_orders(root, info, order_by=None, **kwargs):
+        qs = Order.objects.select_related("customer").prefetch_related("products").all()
+        if order_by:
+            qs = qs.order_by(*order_by)
+        return qs
 
 
 class Mutation(graphene.ObjectType):
@@ -129,4 +156,3 @@ class Mutation(graphene.ObjectType):
     bulk_create_customers = BulkCreateCustomers.Field()
     create_product = CreateProduct.Field()
     create_order = CreateOrder.Field()
-
